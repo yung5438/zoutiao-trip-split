@@ -20,7 +20,6 @@ export function TripModal({
   onDelete,
   canDelete = false,
 }: TripModalProps) {
-  const [mode, setMode] = useState<'edit' | 'create'>('edit');
   const [name, setName] = useState(initialTrip.name);
   const [destination, setDestination] = useState(initialTrip.destination ?? '');
   const [localCurrency, setLocalCurrency] = useState(
@@ -43,31 +42,18 @@ export function TripModal({
   const [rateMsg, setRateMsg] = useState<string | null>(null);
   const [showRates, setShowRates] = useState(false);
 
-  const switchMode = (next: 'edit' | 'create') => {
-    if (next === mode) return;
-    setMode(next);
-    setRateMsg(null);
-    if (next === 'create') {
-      const m1 = { id: generateId('m'), name: '我', color: MEMBER_COLORS[0] };
-      const m2 = { id: generateId('m'), name: '旅伴 A', color: MEMBER_COLORS[1] };
-      setName('');
-      setDestination('');
-      setLocalCurrency('JPY');
-      setMembers([m1, m2]);
-      setPoolEnabled(true);
-      setPoolCustodianId(m1.id);
-      setExchangeRates(buildFallbackRates('TWD'));
-      setRatesUpdatedAt(undefined);
-    } else {
-      setName(initialTrip.name);
-      setDestination(initialTrip.destination ?? '');
-      setLocalCurrency(initialTrip.localCurrency ?? 'JPY');
-      setMembers(initialTrip.members);
-      setPoolEnabled(initialTrip.poolEnabled);
-      setPoolCustodianId(initialTrip.poolCustodianId ?? initialTrip.members[0]?.id ?? '');
-      setExchangeRates(initialTrip.exchangeRates ?? buildFallbackRates('TWD'));
-      setRatesUpdatedAt(initialTrip.ratesUpdatedAt);
-    }
+  const handleResetBlank = () => {
+    const m1 = { id: generateId('m'), name: '我', color: MEMBER_COLORS[0] };
+    const m2 = { id: generateId('m'), name: '旅伴 A', color: MEMBER_COLORS[1] };
+    setName('');
+    setDestination('');
+    setLocalCurrency('JPY');
+    setMembers([m1, m2]);
+    setPoolEnabled(true);
+    setPoolCustodianId(m1.id);
+    setExchangeRates(buildFallbackRates('TWD'));
+    setRatesUpdatedAt(undefined);
+    setRateMsg('已清空表單，填完後點擊「建立為新旅程」即可開新帳本');
   };
 
   const handleFetchRates = async () => {
@@ -108,8 +94,7 @@ export function TripModal({
     setMembers((prev) => prev.map((m) => (m.id === id ? { ...m, name: nextName } : m)));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const buildAndSave = (isCreate: boolean) => {
     const cleanedMembers = members
       .map((m) => ({ ...m, name: m.name.trim() }))
       .filter((m) => m.name.length > 0);
@@ -119,7 +104,6 @@ export function TripModal({
       ? poolCustodianId
       : cleanedMembers[0].id;
 
-    const isCreate = mode === 'create';
     const finalRates: Record<string, number> = { ...exchangeRates, [baseCurrency]: 1 };
     const baseChanged = !isCreate && initialTrip.baseCurrency !== baseCurrency;
 
@@ -159,49 +143,40 @@ export function TripModal({
       expenses: updatedExpenses,
       settledTransferKeys: isCreate || baseChanged ? [] : initialTrip.settledTransferKeys,
       createdAt: isCreate ? Date.now() : initialTrip.createdAt,
+      isShared: isCreate ? false : initialTrip.isShared,
     };
 
     onSave(trip, isCreate);
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    buildAndSave(false);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4">
       <div className="w-full sm:max-w-lg max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              旅程管理
+              旅程管理（匯率／成員／新旅程）
             </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleResetBlank}
+              className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+            >
+              清空重填
+            </button>
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               <X className="w-5 h-5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => switchMode('edit')}
-              className={`py-2 rounded-lg transition-all cursor-pointer ${
-                mode === 'edit'
-                  ? 'bg-white dark:bg-slate-700 text-teal-700 dark:text-teal-300 shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              目前旅程設定（匯率／成員）
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode('create')}
-              className={`py-2 rounded-lg transition-all cursor-pointer ${
-                mode === 'create'
-                  ? 'bg-white dark:bg-slate-700 text-teal-700 dark:text-teal-300 shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              ＋ 建立新旅程
             </button>
           </div>
         </div>
@@ -423,8 +398,8 @@ export function TripModal({
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-between gap-3 pt-2">
-            {mode === 'edit' && canDelete && initialTrip && onDelete ? (
+          <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
+            {canDelete && onDelete ? (
               <button
                 type="button"
                 onClick={() => {
@@ -432,28 +407,28 @@ export function TripModal({
                     onDelete(initialTrip.id);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
-                刪除此旅程
+                刪除目前旅程
               </button>
             ) : (
               <span />
             )}
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 ml-auto">
               <button
                 type="button"
-                onClick={onClose}
-                className="rounded-xl px-4 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                onClick={() => buildAndSave(true)}
+                className="rounded-xl border border-teal-600 dark:border-teal-500 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/50 px-3.5 py-2.5 text-xs sm:text-sm font-bold cursor-pointer"
               >
-                取消
+                ＋ 建立為新旅程
               </button>
               <button
                 type="submit"
-                className="rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 text-sm font-semibold shadow-sm cursor-pointer"
+                className="rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 text-xs sm:text-sm font-bold shadow-sm cursor-pointer"
               >
-                {mode === 'create' ? '建立旅程' : '儲存設定'}
+                儲存變更
               </button>
             </div>
           </div>
