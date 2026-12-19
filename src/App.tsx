@@ -17,17 +17,26 @@ import {
   LayoutDashboard,
   ArrowRight,
   Sparkles,
+  Cloud,
 } from 'lucide-react';
 import { Expense, ExpenseCategory, POOL_PAYER_ID, PoolContribution, Trip } from './types';
 import { CATEGORY_MAP, CATEGORIES, formatMoney } from './constants/currencies';
 import { calculateSettlement } from './utils/settlement';
 import { generateLineSettlementText } from './utils/export';
 import {
+  CloudSyncState,
+  fetchCloudTripOnce,
+  generateShareTripId,
+  pushTripToCloud,
+  subscribeToCloudTrip,
+} from './utils/firebase';
+import {
   ThemePreference,
   generateId,
   loadActiveTripId,
   loadThemePreference,
   loadTrips,
+  migrateTrip,
   saveActiveTripId,
   saveThemePreference,
   saveTrips,
@@ -39,6 +48,7 @@ import { ExpenseModal } from './components/ExpenseModal';
 import { PoolTab } from './components/PoolTab';
 import { SettlementTab } from './components/SettlementTab';
 import { DarkSummaryCard } from './components/DarkSummaryCard';
+import { ShareModal } from './components/ShareModal';
 
 type TabKey = 'overview' | 'pool' | 'settlement';
 
@@ -62,8 +72,10 @@ export default function App() {
 
   // Modals
   const [tripModalOpen, setTripModalOpen] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | undefined>(undefined);
+  const [cloudState, setCloudState] = useState<CloudSyncState>('local');
 
   // Toast
   const [toast, setToast] = useState<string | null>(null);
@@ -114,6 +126,68 @@ export default function App() {
     [trips, activeTripId]
   );
 
+  // Auto-join shared trip when opened via ?trip=trp_xxxx link
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sharedId = params.get('trip');
+    if (!sharedId || sharedId.length < 16) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const remote = await fetchCloudTripOnce(sharedId);
+        if (cancelled) return;
+        if (remote) {
+          const normalized = migrateTrip(remote);
+          setTrips((prev) => {
+            const exists = prev.some((t) => t.id === normalized.id);
+            return exists
+              ? prev.map((t) => (t.id === normalized.id ? normalized : t))
+              : [normalized, ...prev];
+          });
+          setActiveTripId(normalized.id);
+          notify(`已加入共享帳本「${normalized.name}」並開啟即時同步！`);
+        } else {
+          notify('找不到該共享帳本，請確認連結是否正確');
+        }
+      } catch {
+        if (!cancelled) notify('目前無法連線取得共享帳本，請檢查網路');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Subscribe to real-time Firestore updates whenever the active trip is shared
+  useEffect(() => {
+    if (!activeTrip.isShared || activeTrip.id.length < 16) {
+      setCloudState('local');
+      return;
+    }
+    const unsub = subscribeToCloudTrip(
+      activeTrip.id,
+      (remoteTrip) => {
+        const normalized = migrateTrip(remoteTrip);
+        setTrips((prev) =>
+          prev.map((t) => {
+            if (t.id !== normalized.id) return t;
+            // Apply remote snapshot if it's newer or equal
+            const localUpdated = t.updatedAt ?? 0;
+            const remoteUpdated = normalized.updatedAt ?? 0;
+            if (remoteUpdated >= localUpdated) {
+              return normalized;
+            }
+            return t;
+          })
+        );
+      },
+      (state) => setCloudState(state)
+    );
+    return () => unsub();
+  }, [activeTrip.id, activeTrip.isShared]);
+
   const report = useMemo(() => calculateSettlement(activeTrip), [activeTrip]);
 
   const memberMap = useMemo(
@@ -127,19 +201,65 @@ export default function App() {
   );
 
   const updateActiveTrip = (updater: (trip: Trip) => Trip) => {
-    setTrips((prev) => prev.map((t) => (t.id === activeTrip.id ? updater(t) : t)));
+    let nextTripForCloud: Trip | null = null;
+    setTrips((prev) =>
+      prev.map((t) => {
+        if (t.id !== activeTrip.id) return t;
+        const updated: Trip = { ...updater(t), updatedAt: Date.now() };
+        if (updated.isShared) {
+          nextTripForCloud = updated;
+        }
+        return updated;
+      })
+    );
+    if (nextTripForCloud) {
+      void pushTripToCloud(nextTripForCloud).catch((err) => {
+        console.error('Failed to push trip update:', err);
+      });
+    }
+  };
+
+  const handleEnableCloudShare = async () => {
+    const oldId = activeTrip.id;
+    const shareId = oldId.length >= 16 && oldId.startsWith('trp_') ? oldId : generateShareTripId();
+    const sharedTrip: Trip = {
+      ...activeTrip,
+      id: shareId,
+      isShared: true,
+      updatedAt: Date.now(),
+    };
+    await pushTripToCloud(sharedTrip);
+    setTrips((prev) => prev.map((t) => (t.id === oldId ? sharedTrip : t)));
+    setActiveTripId(shareId);
+    notify('已開啟雲端即時同步！現在可複製連結給旅伴');
+  };
+
+  const handleJoinCloudTrip = (remote: Trip) => {
+    const normalized = migrateTrip({ ...remote, isShared: true });
+    setTrips((prev) => {
+      const exists = prev.some((t) => t.id === normalized.id);
+      return exists
+        ? prev.map((t) => (t.id === normalized.id ? normalized : t))
+        : [normalized, ...prev];
+    });
+    setActiveTripId(normalized.id);
+    notify(`已加入共享帳本「${normalized.name}」！`);
   };
 
   const handleSaveTrip = (saved: Trip, isCreate: boolean) => {
+    const withMeta: Trip = { ...saved, updatedAt: Date.now() };
     if (isCreate) {
-      setTrips((prev) => [saved, ...prev]);
-      setActiveTripId(saved.id);
+      setTrips((prev) => [withMeta, ...prev]);
+      setActiveTripId(withMeta.id);
       setCategoryFilter('all');
       setPayerFilter('all');
       setSearchQuery('');
-      notify(`已建立新旅程「${saved.name}」`);
+      notify(`已建立新旅程「${withMeta.name}」`);
     } else {
-      setTrips((prev) => prev.map((t) => (t.id === saved.id ? saved : t)));
+      setTrips((prev) => prev.map((t) => (t.id === withMeta.id ? withMeta : t)));
+      if (withMeta.isShared) {
+        void pushTripToCloud(withMeta).catch((err) => console.error(err));
+      }
       notify('已更新旅程設定');
     }
     setTripModalOpen(false);
@@ -320,21 +440,32 @@ export default function App() {
               ))}
             </select>
 
-            {/* Status Pill */}
-            <span
-              className={`hidden md:inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border ${
-                isOffline
-                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+            {/* Sync Status Pill */}
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              title="點擊管理多人雲端即時同步或加入旅伴帳本"
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold border transition-colors cursor-pointer ${
+                activeTrip.isShared
+                  ? cloudState === 'offline' || isOffline
+                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    : cloudState === 'error'
+                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-teal-400'
               }`}
             >
-              <span
-                className={`w-2 h-2 rounded-full ${
-                  isOffline ? 'bg-amber-500' : 'bg-emerald-500'
-                }`}
-              />
-              {isOffline ? '離線運作中' : '本機即時儲存'}
-            </span>
+              <Cloud className="w-3.5 h-3.5" />
+              <span>
+                {activeTrip.isShared
+                  ? cloudState === 'offline' || isOffline
+                    ? '離線快取中'
+                    : cloudState === 'error'
+                      ? '同步重試中'
+                      : '雲端同步中'
+                  : '共享帳本'}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -819,6 +950,16 @@ export default function App() {
           onSave={handleSaveTrip}
           onDelete={handleDeleteTrip}
           canDelete={trips.length > 1}
+        />
+      )}
+
+      {shareModalOpen && (
+        <ShareModal
+          trip={activeTrip}
+          onClose={() => setShareModalOpen(false)}
+          onEnableShare={handleEnableCloudShare}
+          onJoinCloudTrip={handleJoinCloudTrip}
+          onNotify={notify}
         />
       )}
 

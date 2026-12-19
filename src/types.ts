@@ -68,6 +68,9 @@ export interface Trip {
   /** Keys of settled transfers: `${fromId}->${toId}:${amount}` */
   settledTransferKeys: string[];
   createdAt: number;
+  updatedAt?: number;
+  /** True when synced to Firebase Firestore for live multi-user viewing & co-editing */
+  isShared?: boolean;
 }
 
 export interface MemberSummary {

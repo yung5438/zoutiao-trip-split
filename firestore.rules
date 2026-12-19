@@ -1,0 +1,204 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Architecture:
+    //   Login-free capability-URL collaboration model (similar to Tricount).
+    //   Access to a shared trip is granted to holders of its high-entropy,
+    //   unguessable `tripId` (minimum 16 characters, e.g., `trp_` + 16 random
+    //   alphanumeric chars). Collection listing and document deletion are
+    //   strictly denied to prevent enumeration and destructive data loss.
+    //
+    // Collection: trips
+    // Document ID: {tripId} (string, 16..128 chars, pattern ^[a-zA-Z0-9_-]+$)
+    // Fields:
+    //   - id: string (required, immutable, must equal tripId)
+    //   - name: string (required, 1..100 chars) - Trip display name
+    //   - baseCurrency: string (required, 3..5 chars) - Settlement currency code (e.g., "TWD")
+    //   - members: list (required, 1..30 items) - Trip participants
+    //   - poolEnabled: bool (required) - Whether the common cash pool is enabled
+    //   - poolContributions: list (required, 0..200 items) - Cash pool contribution records
+    //   - expenses: list (required, 0..500 items) - Trip expense records
+    //   - settledTransferKeys: list (required, 0..100 items) - Keys of settled transfers
+    //   - createdAt: number (required, > 0, immutable) - Creation timestamp in ms
+    //   - updatedAt: number (required, > 0) - Last update timestamp in ms
+    //   - destination: string (optional, 0..100 chars) - Trip destination
+    //   - startDate: string (optional, 0..20 chars) - Start date string (YYYY-MM-DD)
+    //   - endDate: string (optional, 0..20 chars) - End date string (YYYY-MM-DD)
+    //   - localCurrency: string (optional, 3..5 chars) - Default local currency code
+    //   - exchangeRates: map (optional, 0..100 entries) - Currency code -> rate to baseCurrency
+    //   - ratesUpdatedAt: number (optional, >= 0) - Last exchange rate update timestamp in ms
+    //   - poolCustodianId: string (optional, 0..64 chars) - Member ID holding the cash pool
+    //   - isShared: bool (optional) - Whether cloud sharing is active for this trip
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length on a required field
+    function validStringLength(data, field, minLen, maxLen) {
+      return data[field] is string &&
+        data[field].size() >= minLen &&
+        data[field].size() <= maxLen;
+    }
+
+    // Validate optional string (if present, must be string within [minLen, maxLen])
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+        (data[field] is string &&
+         data[field].size() >= minLen &&
+         data[field].size() <= maxLen);
+    }
+
+    // Validate optional non-negative number
+    function isValidOptionalNumber(data, field) {
+      return !(field in data) ||
+        (data[field] is number && data[field] >= 0);
+    }
+
+    // Validate optional boolean
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    // Validate optional map with size cap to prevent DoS
+    function isValidOptionalMap(data, field, maxSize) {
+      return !(field in data) ||
+        (data[field] is map && data[field].size() <= maxSize);
+    }
+
+    // Validate list type and size bounds
+    function isValidList(listVal, minSize, maxSize) {
+      return listVal is list &&
+        listVal.size() >= minSize &&
+        listVal.size() <= maxSize;
+    }
+
+    // Validate high-entropy unguessable tripId (capability token)
+    function isValidTripId(tripId) {
+      return tripId is string &&
+        tripId.size() >= 16 &&
+        tripId.size() <= 128 &&
+        tripId.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    // ===============================================================
+    // Domain Validators (MUST be called in BOTH create and update)
+    // ===============================================================
+
+    function isValidTrip(data, tripId) {
+      let allowedKeys = [
+        'id',
+        'name',
+        'destination',
+        'startDate',
+        'endDate',
+        'localCurrency',
+        'baseCurrency',
+        'exchangeRates',
+        'ratesUpdatedAt',
+        'members',
+        'poolEnabled',
+        'poolCustodianId',
+        'poolContributions',
+        'expenses',
+        'settledTransferKeys',
+        'createdAt',
+        'updatedAt',
+        'isShared'
+      ];
+
+      let requiredKeys = [
+        'id',
+        'name',
+        'baseCurrency',
+        'members',
+        'poolEnabled',
+        'poolContributions',
+        'expenses',
+        'settledTransferKeys',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return hasOnlyAllowedFields(allowedKeys) &&
+        hasRequiredFields(requiredKeys) &&
+        // Required fields
+        data.id is string &&
+        data.id == tripId &&
+        validStringLength(data, 'name', 1, 100) &&
+        validStringLength(data, 'baseCurrency', 3, 5) &&
+        isValidList(data.members, 1, 30) &&
+        isValidList(data.expenses, 0, 500) &&
+        isValidList(data.poolContributions, 0, 200) &&
+        isValidList(data.settledTransferKeys, 0, 100) &&
+        data.poolEnabled is bool &&
+        data.createdAt is number && data.createdAt > 0 &&
+        data.updatedAt is number && data.updatedAt > 0 &&
+        // Optional fields
+        isValidOptionalString(data, 'destination', 0, 100) &&
+        isValidOptionalString(data, 'startDate', 0, 20) &&
+        isValidOptionalString(data, 'endDate', 0, 20) &&
+        isValidOptionalString(data, 'localCurrency', 3, 5) &&
+        isValidOptionalMap(data, 'exchangeRates', 100) &&
+        isValidOptionalNumber(data, 'ratesUpdatedAt') &&
+        isValidOptionalString(data, 'poolCustodianId', 0, 64) &&
+        isValidOptionalBool(data, 'isShared');
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /trips/{tripId} {
+      // Only holders of a valid high-entropy tripId can fetch a single trip document.
+      allow get: if isValidTripId(tripId);
+
+      // Strictly deny collection listing so trips cannot be enumerated.
+      allow list: if false;
+
+      // Allow creating a new shared trip with a valid high-entropy ID and schema.
+      allow create: if isValidTripId(tripId) &&
+        isValidTrip(request.resource.data, tripId);
+
+      // Allow updating an existing shared trip while enforcing full schema validation
+      // and protecting immutable identity/creation metadata.
+      allow update: if isValidTripId(tripId) &&
+        isValidTrip(request.resource.data, tripId) &&
+        areImmutableFieldsUnchanged(['id', 'createdAt']);
+
+      // Deny destructive deletion of shared trip documents.
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny-All Rule
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
