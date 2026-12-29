@@ -23,8 +23,10 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 
-// Activate Firebase App Check (reCAPTCHA Enterprise) once Site Key is configured
-const recaptchaSiteKey = (import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY ?? '').trim();
+// Activate Firebase App Check (reCAPTCHA Enterprise)
+const recaptchaSiteKey =
+  (import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY ?? '').trim() ||
+  '6LeZ81IuAAAAAKf1YbSquLJpusFHudGkeOwHwPRC';
 if (recaptchaSiteKey) {
   initializeAppCheck(app, {
     provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
