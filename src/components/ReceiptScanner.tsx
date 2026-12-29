@@ -38,9 +38,11 @@ export function ReceiptScanner({
   const [mode, setMode] = useState<ScanMode>('qr');
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scannerRef = useRef<QrScannerType | null>(null);
+  const qrCameraInputRef = useRef<HTMLInputElement | null>(null);
   const qrFileInputRef = useRef<HTMLInputElement | null>(null);
   const aiFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const isLineBrowser = /\bLine\//i.test(navigator.userAgent);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [hasFlash, setHasFlash] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
@@ -143,7 +145,11 @@ export function ReceiptScanner({
         }, 15000);
       } catch {
         if (active) {
-          setCameraError('無法開啟相機（請確認已允許瀏覽器相機權限），您可改用下方「從相簿選照片」。');
+          setCameraError(
+            isLineBrowser
+              ? '偵測到您正使用 LINE 內建瀏覽器（LINE 限制即時鏡頭），請直接點下方「拍照掃描 QR」即可使用！或點右下角「⋮ → 以預設瀏覽器開啟」。'
+              : '無法開啟即時鏡頭（請確認已允許瀏覽器相機權限），您可直接點下方「拍照掃描 QR」或「相簿選圖」。'
+          );
         }
       }
     })();
@@ -231,22 +237,22 @@ export function ReceiptScanner({
               setPendingLeft(null);
               setWaitingRightQR(false);
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'qr' ? 'bg-teal-600 text-white' : 'text-slate-300'
             }`}
           >
-            <QrCode className="w-3.5 h-3.5" />
-            掃描 QR 收據
+            <QrCode className="w-3.5 h-3.5 shrink-0" />
+            掃描 QR
           </button>
           <button
             type="button"
             onClick={() => setMode('ai')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               mode === 'ai' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            AI 拍照（國外收據）
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            AI 拍照辨識
           </button>
         </div>
 
@@ -285,11 +291,19 @@ export function ReceiptScanner({
             )}
           </div>
 
-          {/* Camera Error */}
+          {/* Camera Error / LINE In-App Browser Friendly Fallback */}
           {cameraError && (
-            <div className="absolute inset-x-4 top-20 rounded-2xl bg-rose-950/90 border border-rose-500/50 p-4 text-xs sm:text-sm text-rose-100 text-center space-y-2">
-              <AlertTriangle className="w-5 h-5 text-amber-400 mx-auto" />
-              <p>{cameraError}</p>
+            <div className="absolute inset-x-4 top-24 rounded-2xl bg-slate-900/95 border border-teal-500/50 p-5 text-xs sm:text-sm text-slate-100 text-center space-y-4 shadow-2xl">
+              <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
+              <p className="leading-relaxed">{cameraError}</p>
+              <button
+                type="button"
+                onClick={() => qrCameraInputRef.current?.click()}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white py-3.5 text-sm font-extrabold shadow-md cursor-pointer"
+              >
+                <Camera className="w-5 h-5" />
+                直接拍照掃描 QR Code
+              </button>
             </div>
           )}
 
@@ -368,34 +382,49 @@ export function ReceiptScanner({
           )}
 
           {/* Bottom Controls */}
-          <div className="bg-slate-900/95 border-t border-white/10 px-4 py-4 flex items-center justify-between gap-3">
+          <div className="bg-slate-900/95 border-t border-white/10 px-4 py-4 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => qrCameraInputRef.current?.click()}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white py-3 text-xs sm:text-sm font-bold cursor-pointer"
+            >
+              <Camera className="w-4 h-4" />
+              拍照掃描
+            </button>
             <button
               type="button"
               onClick={() => qrFileInputRef.current?.click()}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white/15 hover:bg-white/25 py-3 text-xs sm:text-sm font-bold cursor-pointer"
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/15 hover:bg-white/25 py-3 text-xs sm:text-sm font-bold cursor-pointer"
             >
               <ImageIcon className="w-4 h-4" />
-              從相簿選照片
+              相簿選圖
             </button>
             {hasFlash && (
               <button
                 type="button"
                 onClick={handleToggleFlash}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-3 text-xs sm:text-sm font-bold cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-3.5 py-3 text-xs sm:text-sm font-bold cursor-pointer ${
                   flashOn ? 'bg-amber-400 text-slate-950' : 'bg-white/15 text-white'
                 }`}
               >
                 <Flashlight className="w-4 h-4" />
-                閃光燈
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl bg-white/10 hover:bg-white/20 px-4 py-3 text-xs sm:text-sm font-bold cursor-pointer"
+              className="rounded-xl bg-white/10 hover:bg-white/20 px-3.5 py-3 text-xs sm:text-sm font-bold cursor-pointer"
             >
               取消
             </button>
+            <input
+              ref={qrCameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleQrFileSelect}
+              className="hidden"
+            />
             <input
               ref={qrFileInputRef}
               type="file"
