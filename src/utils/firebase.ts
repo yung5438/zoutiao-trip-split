@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import {
   doc,
   getDoc,
@@ -21,6 +22,15 @@ const firebaseConfig = {
 };
 
 export const app = initializeApp(firebaseConfig);
+
+// Activate Firebase App Check (reCAPTCHA Enterprise) once Site Key is configured
+const recaptchaSiteKey = (import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY ?? '').trim();
+if (recaptchaSiteKey) {
+  initializeAppCheck(app, {
+    provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+}
 
 // Enable IndexedDB offline persistence across tabs so trips work seamlessly offline
 export const db = initializeFirestore(app, {
