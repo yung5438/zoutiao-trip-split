@@ -198,10 +198,10 @@ export function ExpenseModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg max-h-[94vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 sm:p-4 overflow-hidden">
+      <div className="w-full max-w-full sm:max-w-lg max-h-[90dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">
             {initialExpense ? '編輯花費' : '記一筆花費'}
           </h2>
@@ -214,7 +214,7 @@ export function ExpenseModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-5">
+        <form onSubmit={handleSubmit} className="overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-4 sm:space-y-5">
           {/* Scan Receipt QR / AI Photo Button */}
           <div className="space-y-2">
             <button
@@ -244,12 +244,12 @@ export function ExpenseModal({
           </div>
 
           {/* Amount & Currency */}
-          <div className="rounded-2xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 p-4 space-y-3">
-            <div className="flex items-center gap-2">
+          <div className="rounded-2xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 p-3.5 sm:p-4 space-y-3">
+            <div className="flex items-center gap-2 min-w-0">
               <select
                 value={currency}
                 onChange={(e) => handleCurrencyChange(e.target.value)}
-                className="rounded-xl border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-3 py-2.5 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                className="shrink-0 w-24 sm:w-28 rounded-xl border border-teal-200 dark:border-teal-800 bg-white dark:bg-slate-900 px-2.5 py-2.5 text-sm font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
               >
                 {CURRENCIES.map((c) => (
                   <option key={c.code} value={c.code}>
@@ -263,16 +263,15 @@ export function ExpenseModal({
                 step="any"
                 min="0"
                 required
-                autoFocus
                 placeholder="輸入金額"
                 value={amountStr}
                 onChange={(e) => setAmountStr(e.target.value)}
-                className="flex-1 text-right text-2xl font-extrabold tracking-tight bg-white dark:bg-slate-900 rounded-xl border border-teal-200 dark:border-teal-800 px-3.5 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                className="min-w-0 w-full flex-1 text-right text-xl sm:text-2xl font-extrabold tracking-tight bg-white dark:bg-slate-900 rounded-xl border border-teal-200 dark:border-teal-800 px-3 py-2 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
               />
             </div>
 
             {currency !== trip.baseCurrency && (
-              <div className="flex items-center justify-between text-xs text-teal-800 dark:text-teal-300 gap-2">
+              <div className="flex items-center justify-between flex-wrap text-xs text-teal-800 dark:text-teal-300 gap-2">
                 <div className="flex items-center gap-1.5">
                   <span>匯率 1 {currency} =</span>
                   <input
