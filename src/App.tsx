@@ -844,6 +844,11 @@ export default function App() {
                                         <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
                                           {participantLabel}
                                         </span>
+                                        {(exp.receiptNo || (exp.receiptItems && exp.receiptItems.length > 0)) && (
+                                          <span className="px-2 py-0.5 rounded-md bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-semibold">
+                                            🧾 發票明細
+                                          </span>
+                                        )}
                                         {exp.note && (
                                           <span className="truncate max-w-[200px] text-slate-400">
                                             · {exp.note}

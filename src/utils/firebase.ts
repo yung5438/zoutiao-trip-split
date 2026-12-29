@@ -20,7 +20,7 @@ const firebaseConfig = {
   appId: '1:877558452532:web:70df4c3e79a50749e9d561',
 };
 
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 
 // Enable IndexedDB offline persistence across tabs so trips work seamlessly offline
 export const db = initializeFirestore(app, {

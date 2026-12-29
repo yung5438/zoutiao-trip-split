@@ -16,6 +16,12 @@ export interface Member {
   color: string;
 }
 
+export interface ReceiptItem {
+  name: string;
+  qty: number;
+  price: number;
+}
+
 export interface Expense {
   id: string;
   title: string;
@@ -33,6 +39,10 @@ export interface Expense {
   customSplits?: Record<string, number>;
   date: string; // YYYY-MM-DD
   note?: string;
+  /** Optional invoice / receipt number for duplicate detection */
+  receiptNo?: string;
+  /** Optional parsed receipt line items (capped at 20 items) */
+  receiptItems?: ReceiptItem[];
   createdAt: number;
 }
 

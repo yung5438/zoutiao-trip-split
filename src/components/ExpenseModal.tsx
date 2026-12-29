@@ -1,9 +1,18 @@
 import { useState } from 'react';
-import { X, Check, Wallet, Trash2 } from 'lucide-react';
-import { Expense, ExpenseCategory, POOL_PAYER_ID, SplitType, Trip } from '../types';
+import { X, Check, Wallet, Trash2, ScanLine, AlertTriangle, ReceiptText } from 'lucide-react';
+import {
+  Expense,
+  ExpenseCategory,
+  POOL_PAYER_ID,
+  ReceiptItem,
+  SplitType,
+  Trip,
+} from '../types';
 import { CATEGORIES, CURRENCIES, formatMoney } from '../constants/currencies';
 import { CategoryIcon } from './CategoryIcon';
 import { generateId, getTodayISO } from '../utils/storage';
+import { ReceiptScanner } from './ReceiptScanner';
+import { ParsedReceipt } from '../utils/receiptParser';
 
 interface ExpenseModalProps {
   trip: Trip;
@@ -58,6 +67,65 @@ export function ExpenseModal({
   });
   const [date, setDate] = useState(initialExpense?.date ?? getTodayISO());
   const [note, setNote] = useState(initialExpense?.note ?? '');
+  const [receiptNo, setReceiptNo] = useState<string | undefined>(initialExpense?.receiptNo);
+  const [receiptItems, setReceiptItems] = useState<ReceiptItem[]>(
+    initialExpense?.receiptItems ?? []
+  );
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scanSuccessMsg, setScanSuccessMsg] = useState<string | null>(null);
+
+  const duplicateExpense = receiptNo
+    ? trip.expenses.find(
+        (e) => e.id !== initialExpense?.id && e.receiptNo && e.receiptNo === receiptNo
+      )
+    : undefined;
+  const duplicatePayerName = duplicateExpense
+    ? duplicateExpense.payerId === POOL_PAYER_ID
+      ? '公費池'
+      : (trip.members.find((m) => m.id === duplicateExpense.payerId)?.name ?? '旅伴')
+    : '';
+
+  const handleReceiptScanned = (parsed: ParsedReceipt) => {
+    setScannerOpen(false);
+    if (parsed.amount !== undefined && parsed.amount > 0) {
+      setAmountStr(String(parsed.amount));
+    }
+    if (parsed.currency) {
+      setCurrency(parsed.currency);
+      const nextRate =
+        parsed.currency === trip.baseCurrency
+          ? 1
+          : (trip.exchangeRates[parsed.currency] ?? 1);
+      setRateStr(String(nextRate));
+    }
+    if (parsed.title) {
+      setTitle(parsed.title);
+    }
+    if (parsed.date) {
+      setDate(parsed.date);
+    }
+    // User confirmed default category for scanned receipts: 餐飲美食 ('food')
+    setCategory('food');
+    if (parsed.receiptNo) {
+      setReceiptNo(parsed.receiptNo);
+      if (!note.trim()) {
+        setNote(`發票 ${parsed.receiptNo}`);
+      }
+    }
+    if (parsed.items.length > 0) {
+      setReceiptItems(parsed.items.slice(0, 20));
+    }
+    setScanSuccessMsg(
+      parsed.kind === 'ai_receipt'
+        ? '✨ AI 已自動帶入國外收據資訊，請確認付款人與分攤人！'
+        : '✅ 已讀取收據 QR Code 並自動帶入欄位，請確認付款人與分攤人！'
+    );
+  };
+
+  const handleAttachRawNote = (rawText: string) => {
+    setScannerOpen(false);
+    setNote((prev) => (prev ? `${prev} | ${rawText}` : rawText));
+  };
 
   const parsedAmount = parseFloat(amountStr) || 0;
   const parsedRate = currency === trip.baseCurrency ? 1 : parseFloat(rateStr) || 0;
@@ -101,6 +169,13 @@ export function ExpenseModal({
       if (Object.keys(finalCustomSplits).length === 0) return;
     }
 
+    if (duplicateExpense) {
+      const ok = window.confirm(
+        `這張發票（${receiptNo}）已由 ${duplicatePayerName} 記過了，確定還要再記一次嗎？`
+      );
+      if (!ok) return;
+    }
+
     const expense: Expense = {
       id: initialExpense?.id ?? generateId('exp'),
       title: title.trim(),
@@ -114,6 +189,8 @@ export function ExpenseModal({
       customSplits: finalCustomSplits,
       date,
       note: note.trim() || undefined,
+      receiptNo: receiptNo || undefined,
+      receiptItems: receiptItems.length > 0 ? receiptItems.slice(0, 20) : undefined,
       createdAt: initialExpense?.createdAt ?? Date.now(),
     };
 
@@ -138,6 +215,34 @@ export function ExpenseModal({
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-5">
+          {/* Scan Receipt QR / AI Photo Button */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setScannerOpen(true)}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[#1d1e22] dark:bg-amber-400 hover:bg-slate-800 dark:hover:bg-amber-300 text-amber-300 dark:text-slate-950 py-3 px-4 text-sm font-extrabold shadow-xs transition-colors cursor-pointer"
+            >
+              <ScanLine className="w-4 h-4" />
+              <span>掃描收據 QR ／ AI 拍照辨識（國內外適用）</span>
+            </button>
+
+            {scanSuccessMsg && (
+              <p className="text-xs font-semibold text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded-xl px-3 py-2">
+                {scanSuccessMsg}
+              </p>
+            )}
+
+            {duplicateExpense && (
+              <div className="flex items-start gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 rounded-xl px-3 py-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                <span>
+                  提醒：這張發票（{receiptNo}）已由 <strong>{duplicatePayerName}</strong> 記過（
+                  {duplicateExpense.title}），請確認是否重複記帳！
+                </span>
+              </div>
+            )}
+          </div>
+
           {/* Amount & Currency */}
           <div className="rounded-2xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 p-4 space-y-3">
             <div className="flex items-center gap-2">
@@ -425,6 +530,33 @@ export function ExpenseModal({
             </div>
           </div>
 
+          {/* Parsed Receipt Line Items Preview */}
+          {receiptItems.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
+                <span className="inline-flex items-center gap-1.5">
+                  <ReceiptText className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                  收據品項明細（{receiptItems.length} 項）
+                </span>
+                {receiptNo && (
+                  <span className="font-mono text-[11px] text-slate-400">{receiptNo}</span>
+                )}
+              </div>
+              <ul className="space-y-1 max-h-32 overflow-y-auto text-xs text-slate-600 dark:text-slate-300">
+                {receiptItems.map((it, idx) => (
+                  <li key={idx} className="flex items-center justify-between gap-2">
+                    <span className="truncate">
+                      {it.name} × {it.qty}
+                    </span>
+                    <span className="font-mono shrink-0">
+                      {formatMoney(it.price, currency)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Footer Buttons */}
           <div className="flex items-center justify-between pt-2">
             {initialExpense && onDelete ? (
@@ -462,6 +594,15 @@ export function ExpenseModal({
           </div>
         </form>
       </div>
+
+      {scannerOpen && (
+        <ReceiptScanner
+          defaultCurrency={currency}
+          onClose={() => setScannerOpen(false)}
+          onScanned={handleReceiptScanned}
+          onAttachRawNote={handleAttachRawNote}
+        />
+      )}
     </div>
   );
 }
