@@ -7,6 +7,7 @@ import { generateId, getTodayISO } from '../utils/storage';
 interface PoolTabProps {
   trip: Trip;
   report: SettlementReport;
+  canEdit: boolean;
   onEnablePool: () => void;
   onAddContributions: (contributions: PoolContribution[]) => void;
   onDeleteContribution: (id: string) => void;
@@ -16,6 +17,7 @@ interface PoolTabProps {
 export function PoolTab({
   trip,
   report,
+  canEdit,
   onEnablePool,
   onAddContributions,
   onDeleteContribution,
@@ -41,14 +43,16 @@ export function PoolTab({
             如果這趟旅程大家有先合資一筆旅遊公款（例如每人先交 NT$3,000 或 ¥10,000），啟用後可即時追蹤公費餘額，並在結算時自動退補！
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onEnablePool}
-          className="inline-flex items-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 text-sm font-semibold shadow-sm cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          立即啟用公費池
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onEnablePool}
+            className="inline-flex items-center gap-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 text-sm font-semibold shadow-sm cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            立即啟用公費池
+          </button>
+        )}
       </div>
     );
   }
@@ -118,17 +122,23 @@ export function PoolTab({
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>財務長</span>
             </div>
-            <select
-              value={custodian?.id ?? ''}
-              onChange={(e) => onChangeCustodian(e.target.value)}
-              className="mt-0.5 bg-transparent text-sm font-bold text-white focus:outline-none cursor-pointer"
-            >
-              {trip.members.map((m) => (
-                <option key={m.id} value={m.id} className="text-slate-900">
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            {canEdit ? (
+              <select
+                value={custodian?.id ?? ''}
+                onChange={(e) => onChangeCustodian(e.target.value)}
+                className="mt-0.5 bg-transparent text-sm font-bold text-white focus:outline-none cursor-pointer"
+              >
+                {trip.members.map((m) => (
+                  <option key={m.id} value={m.id} className="text-slate-900">
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <p className="mt-0.5 text-sm font-bold text-white">
+                {custodian?.name ?? '未指定'}
+              </p>
+            )}
           </div>
         </div>
 
@@ -148,7 +158,8 @@ export function PoolTab({
         </div>
       </div>
 
-      {/* Add Contribution Form */}
+      {/* Add Contribution Form (Editors only) */}
+      {canEdit && (
       <form
         onSubmit={handleAdd}
         className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xs"
@@ -243,6 +254,7 @@ export function PoolTab({
             : '存入公費'}
         </button>
       </form>
+      )}
 
       {/* Contributions List */}
       <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xs">
@@ -295,14 +307,16 @@ export function PoolTab({
                           </p>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteContribution(c.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg cursor-pointer"
-                        title="刪除此筆入金"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteContribution(c.id)}
+                          className="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg cursor-pointer"
+                          title="刪除此筆入金"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </li>
                 );

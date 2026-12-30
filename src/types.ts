@@ -81,6 +81,10 @@ export interface Trip {
   updatedAt?: number;
   /** True when synced to Firebase Firestore for live multi-user viewing & co-editing */
   isShared?: boolean;
+  /** Anonymous Firebase UID of the trip creator (owner) */
+  ownerUid?: string;
+  /** Plan A permission toggle controlled by owner: 'view' (default) or 'edit' */
+  guestPermission?: 'view' | 'edit';
 }
 
 export interface MemberSummary {

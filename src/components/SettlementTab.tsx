@@ -22,6 +22,7 @@ import { CategoryIcon } from './CategoryIcon';
 interface SettlementTabProps {
   trip: Trip;
   report: SettlementReport;
+  canEdit: boolean;
   onToggleTransferSettled: (transferKey: string) => void;
   onImportTripJson: (trip: Trip) => void;
   onNotify: (msg: string) => void;
@@ -30,6 +31,7 @@ interface SettlementTabProps {
 export function SettlementTab({
   trip,
   report,
+  canEdit,
   onToggleTransferSettled,
   onImportTripJson,
   onNotify,
@@ -143,7 +145,9 @@ export function SettlementTab({
             最佳化轉帳清單（最少轉帳次數）
           </h3>
           {report.transfers.length > 0 && (
-            <span className="text-xs text-slate-400">點擊可標記已結清</span>
+            <span className="text-xs text-slate-400">
+              {canEdit ? '點擊可標記已結清' : '僅供檢視'}
+            </span>
           )}
         </div>
 
@@ -159,8 +163,11 @@ export function SettlementTab({
                 <button
                   key={t.key}
                   type="button"
-                  onClick={() => onToggleTransferSettled(t.key)}
-                  className={`w-full flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
+                  disabled={!canEdit}
+                  onClick={() => canEdit && onToggleTransferSettled(t.key)}
+                  className={`w-full flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-all ${
+                    canEdit ? 'cursor-pointer' : 'cursor-default'
+                  } ${
                     settled
                       ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 opacity-75'
                       : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-teal-400 dark:hover:border-teal-600'

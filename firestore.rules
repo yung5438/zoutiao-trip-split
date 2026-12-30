@@ -8,11 +8,16 @@ service cloud.firestore {
     // ===============================================================
     //
     // Architecture:
-    //   Login-free capability-URL collaboration model (similar to Tricount).
-    //   Access to a shared trip is granted to holders of its high-entropy,
-    //   unguessable `tripId` (minimum 16 characters, e.g., `trp_` + 16 random
-    //   alphanumeric chars). Collection listing and document deletion are
-    //   strictly denied to prevent enumeration and destructive data loss.
+    //   Plan A — Single Link + Owner-Controlled Guest Permission Toggle
+    //   ('view' vs 'edit') backed by silent Firebase Anonymous Auth.
+    //   - Read (`get`) is granted to holders of a valid high-entropy,
+    //     unguessable `tripId` (16..128 chars, e.g., `trp_` + 16 random
+    //     alphanumeric chars) so opening a share link is instant even before
+    //     anonymous auth completes.
+    //   - Writes (`create`, `update`) strictly require Firebase Auth
+    //     (`request.auth != null`) and enforce owner/guest permissions.
+    //   - Collection listing (`list`) and deletion (`delete`) are strictly
+    //     denied to prevent enumeration and destructive data loss.
     //
     // Collection: trips
     // Document ID: {tripId} (string, 16..128 chars, pattern ^[a-zA-Z0-9_-]+$)
@@ -27,6 +32,8 @@ service cloud.firestore {
     //   - settledTransferKeys: list (required, 0..100 items) - Keys of settled transfers
     //   - createdAt: number (required, > 0, immutable) - Creation timestamp in ms
     //   - updatedAt: number (required, > 0) - Last update timestamp in ms
+    //   - ownerUid: string (required on create/update, 1..128 chars, immutable once set) - Creator's anonymous UID
+    //   - guestPermission: string (required on create/update, 'view' or 'edit', owner-controlled) - Guest access mode
     //   - destination: string (optional, 0..100 chars) - Trip destination
     //   - startDate: string (optional, 0..20 chars) - Start date string (YYYY-MM-DD)
     //   - endDate: string (optional, 0..20 chars) - End date string (YYYY-MM-DD)
@@ -41,6 +48,11 @@ service cloud.firestore {
     // ===============================================================
     // Helper Functions
     // ===============================================================
+
+    // Check if the user is authenticated (including silent Anonymous Auth)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
 
     // Validate required fields exist
     function hasRequiredFields(fields) {
@@ -104,6 +116,60 @@ service cloud.firestore {
         tripId.matches('^[a-zA-Z0-9_-]+$');
     }
 
+    // Verify ownerUid in incoming payload matches caller's UID
+    function ownerUidMatchesAuth() {
+      return isAuthenticated() &&
+        'ownerUid' in request.resource.data &&
+        request.resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Verify ownerUid has not been modified on update
+    function ownerUidNotModified() {
+      return 'ownerUid' in resource.data &&
+        'ownerUid' in request.resource.data &&
+        request.resource.data.ownerUid == resource.data.ownerUid;
+    }
+
+    // Verify guestPermission has not been modified on update
+    function guestPermissionNotModified() {
+      return 'guestPermission' in resource.data &&
+        'guestPermission' in request.resource.data &&
+        request.resource.data.guestPermission == resource.data.guestPermission;
+    }
+
+    // Check if the existing document is a legacy trip created before ownerUid existed
+    function isLegacyTrip() {
+      return !('ownerUid' in resource.data);
+    }
+
+    // Check if the authenticated caller owns the existing trip document
+    function isTripOwner() {
+      return isAuthenticated() &&
+        'ownerUid' in resource.data &&
+        resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Check if the authenticated caller is a guest allowed to edit the existing trip
+    function isPermittedGuestEditor() {
+      return isAuthenticated() &&
+        'ownerUid' in resource.data &&
+        resource.data.ownerUid != request.auth.uid &&
+        'guestPermission' in resource.data &&
+        resource.data.guestPermission == 'edit';
+    }
+
+    // Enforce Plan A ownership and guest permission rules on update
+    function canUpdateTrip() {
+      return isAuthenticated() && (
+        // Case 1: Legacy trip without ownerUid — creator claims ownership on next update
+        (isLegacyTrip() && ownerUidMatchesAuth()) ||
+        // Case 2: Existing owner — ownerUid stays immutable; owner may toggle guestPermission
+        (isTripOwner() && ownerUidNotModified()) ||
+        // Case 3: Guest — only allowed when guestPermission == 'edit'; cannot change ownerUid or guestPermission
+        (isPermittedGuestEditor() && ownerUidNotModified() && guestPermissionNotModified())
+      );
+    }
+
     // ===============================================================
     // Domain Validators (MUST be called in BOTH create and update)
     // ===============================================================
@@ -127,7 +193,9 @@ service cloud.firestore {
         'settledTransferKeys',
         'createdAt',
         'updatedAt',
-        'isShared'
+        'isShared',
+        'ownerUid',
+        'guestPermission'
       ];
 
       let requiredKeys = [
@@ -140,7 +208,9 @@ service cloud.firestore {
         'expenses',
         'settledTransferKeys',
         'createdAt',
-        'updatedAt'
+        'updatedAt',
+        'ownerUid',
+        'guestPermission'
       ];
 
       return hasOnlyAllowedFields(allowedKeys) &&
@@ -150,6 +220,9 @@ service cloud.firestore {
         data.id == tripId &&
         validStringLength(data, 'name', 1, 100) &&
         validStringLength(data, 'baseCurrency', 3, 5) &&
+        validStringLength(data, 'ownerUid', 1, 128) &&
+        data.guestPermission is string &&
+        data.guestPermission in ['view', 'edit'] &&
         isValidList(data.members, 1, 30) &&
         isValidList(data.expenses, 0, 500) &&
         isValidList(data.poolContributions, 0, 200) &&
@@ -173,21 +246,27 @@ service cloud.firestore {
     // ===============================================================
 
     match /trips/{tripId} {
-      // Only holders of a valid high-entropy tripId can fetch a single trip document.
+      // Holders of a valid high-entropy tripId can fetch a single trip document
+      // immediately (even before silent anonymous auth finishes).
       allow get: if isValidTripId(tripId);
 
       // Strictly deny collection listing so trips cannot be enumerated.
       allow list: if false;
 
-      // Allow creating a new shared trip with a valid high-entropy ID and schema.
-      allow create: if isValidTripId(tripId) &&
+      // Require silent Anonymous Auth on create, bind ownerUid to caller,
+      // require valid guestPermission ('view' or 'edit'), and validate full schema.
+      allow create: if isAuthenticated() &&
+        isValidTripId(tripId) &&
+        ownerUidMatchesAuth() &&
         isValidTrip(request.resource.data, tripId);
 
-      // Allow updating an existing shared trip while enforcing full schema validation
-      // and protecting immutable identity/creation metadata.
-      allow update: if isValidTripId(tripId) &&
+      // Require silent Anonymous Auth on update, enforce full schema validation,
+      // protect immutable id/createdAt, and enforce owner vs. guest edit permissions.
+      allow update: if isAuthenticated() &&
+        isValidTripId(tripId) &&
         isValidTrip(request.resource.data, tripId) &&
-        areImmutableFieldsUnchanged(['id', 'createdAt']);
+        areImmutableFieldsUnchanged(['id', 'createdAt']) &&
+        canUpdateTrip();
 
       // Deny destructive deletion of shared trip documents.
       allow delete: if false;

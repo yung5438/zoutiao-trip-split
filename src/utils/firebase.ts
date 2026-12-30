@@ -1,5 +1,6 @@
 import { initializeApp } from 'firebase/app';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
+import { getAuth, onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import {
   doc,
   getDoc,
@@ -34,12 +35,47 @@ if (recaptchaSiteKey) {
   });
 }
 
+export const auth = getAuth(app);
+
 // Enable IndexedDB offline persistence across tabs so trips work seamlessly offline
 export const db = initializeFirestore(app, {
   localCache: persistentLocalCache({
     tabManager: persistentMultipleTabManager(),
   }),
 });
+
+let authInitPromise: Promise<string | null> | null = null;
+
+/**
+ * Silently signs in anonymously (zero login UI) so Firestore Security Rules
+ * can enforce owner vs. guest view/edit permissions reliably.
+ */
+export function ensureAnonymousAuth(): Promise<string | null> {
+  if (auth.currentUser) {
+    return Promise.resolve(auth.currentUser.uid);
+  }
+  if (authInitPromise) return authInitPromise;
+
+  authInitPromise = new Promise<string | null>((resolve) => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      unsub();
+      if (user) {
+        resolve(user.uid);
+        return;
+      }
+      try {
+        const cred = await signInAnonymously(auth);
+        resolve(cred.user.uid);
+      } catch (err) {
+        console.warn('Silent anonymous auth failed (possibly offline):', err);
+        authInitPromise = null;
+        resolve(null);
+      }
+    });
+  });
+
+  return authInitPromise;
+}
 
 export type CloudSyncState = 'local' | 'connecting' | 'synced' | 'offline' | 'error';
 
@@ -107,9 +143,12 @@ function stripUndefined<T>(obj: T): T {
 /** Uploads/updates a shared trip document in Firestore (queued automatically when offline) */
 export async function pushTripToCloud(trip: Trip): Promise<void> {
   if (!trip.isShared || trip.id.length < 16) return;
+  const uid = await ensureAnonymousAuth();
   const payload: Trip = {
     ...trip,
     isShared: true,
+    ownerUid: trip.ownerUid ?? uid ?? undefined,
+    guestPermission: trip.guestPermission ?? 'view',
     updatedAt: trip.updatedAt ?? Date.now(),
   };
   const ref = doc(db, 'trips', trip.id);

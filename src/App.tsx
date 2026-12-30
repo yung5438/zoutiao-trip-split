@@ -18,6 +18,7 @@ import {
   ArrowRight,
   Sparkles,
   Cloud,
+  Eye,
 } from 'lucide-react';
 import { Expense, ExpenseCategory, POOL_PAYER_ID, PoolContribution, Trip } from './types';
 import { CATEGORY_MAP, CATEGORIES, formatMoney } from './constants/currencies';
@@ -25,6 +26,7 @@ import { calculateSettlement } from './utils/settlement';
 import { generateLineSettlementText } from './utils/export';
 import {
   CloudSyncState,
+  ensureAnonymousAuth,
   fetchCloudTripOnce,
   generateShareTripId,
   pushTripToCloud,
@@ -76,6 +78,14 @@ export default function App() {
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | undefined>(undefined);
   const [cloudState, setCloudState] = useState<CloudSyncState>('local');
+  const [currentUid, setCurrentUid] = useState<string | null>(null);
+
+  // Silent anonymous auth on mount for owner vs. guest permission enforcement
+  useEffect(() => {
+    void ensureAnonymousAuth().then((uid) => {
+      if (uid) setCurrentUid(uid);
+    });
+  }, []);
 
   // Toast
   const [toast, setToast] = useState<string | null>(null);
@@ -125,6 +135,17 @@ export default function App() {
     () => trips.find((t) => t.id === activeTripId) ?? trips[0],
     [trips, activeTripId]
   );
+
+  // Permission flags (Plan A: owner can always edit; guests follow activeTrip.guestPermission)
+  const isOwner = useMemo(() => {
+    if (!activeTrip.isShared) return true;
+    if (!activeTrip.ownerUid) return true; // Legacy shared trip before permissions feature
+    return currentUid !== null && activeTrip.ownerUid === currentUid;
+  }, [activeTrip.isShared, activeTrip.ownerUid, currentUid]);
+
+  const canEdit = useMemo(() => {
+    return isOwner || activeTrip.guestPermission === 'edit';
+  }, [isOwner, activeTrip.guestPermission]);
 
   // Auto-join shared trip when opened via ?trip=trp_xxxx link
   useEffect(() => {
@@ -219,19 +240,45 @@ export default function App() {
     }
   };
 
-  const handleEnableCloudShare = async () => {
+  const handleEnableCloudShare = async (initialPermission: 'view' | 'edit') => {
+    const uid = (await ensureAnonymousAuth()) ?? currentUid ?? undefined;
+    if (uid && uid !== currentUid) setCurrentUid(uid);
     const oldId = activeTrip.id;
     const shareId = oldId.length >= 16 && oldId.startsWith('trp_') ? oldId : generateShareTripId();
     const sharedTrip: Trip = {
       ...activeTrip,
       id: shareId,
       isShared: true,
+      ownerUid: activeTrip.ownerUid ?? uid,
+      guestPermission: initialPermission,
       updatedAt: Date.now(),
     };
     await pushTripToCloud(sharedTrip);
     setTrips((prev) => prev.map((t) => (t.id === oldId ? sharedTrip : t)));
     setActiveTripId(shareId);
-    notify('已開啟雲端即時同步！現在可複製連結給旅伴');
+    notify(
+      initialPermission === 'view'
+        ? '已開啟雲端同步（旅伴預設僅限檢視）！'
+        : '已開啟雲端同步（旅伴可共同編輯）！'
+    );
+  };
+
+  const handleChangeGuestPermission = async (permission: 'view' | 'edit') => {
+    if (!isOwner) return;
+    const uid = (await ensureAnonymousAuth()) ?? currentUid ?? undefined;
+    const updated: Trip = {
+      ...activeTrip,
+      ownerUid: activeTrip.ownerUid ?? uid,
+      guestPermission: permission,
+      updatedAt: Date.now(),
+    };
+    setTrips((prev) => prev.map((t) => (t.id === activeTrip.id ? updated : t)));
+    await pushTripToCloud(updated);
+    notify(
+      permission === 'view'
+        ? '已切換為「旅伴僅限檢視」（唯讀保護中）'
+        : '已切換為「允許旅伴共同編輯」'
+    );
   };
 
   const handleJoinCloudTrip = (remote: Trip) => {
@@ -440,6 +487,14 @@ export default function App() {
               ))}
             </select>
 
+            {/* Read-only Guest Badge */}
+            {!canEdit && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-bold text-slate-600 dark:text-slate-300">
+                <Eye className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                僅限檢視
+              </span>
+            )}
+
             {/* Sync Status Pill */}
             <button
               type="button"
@@ -623,14 +678,16 @@ export default function App() {
                             <Copy className="w-3.5 h-3.5" />
                             複製提醒
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTransferSettled(t.key)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            已結清
-                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleTransferSettled(t.key)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              已結清
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -689,17 +746,19 @@ export default function App() {
                     </span>
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingExpense(undefined);
-                    setExpenseModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d1e22] dark:bg-amber-400 hover:bg-slate-800 dark:hover:bg-amber-300 text-white dark:text-slate-900 px-4 py-2.5 text-xs sm:text-sm font-bold shadow-sm transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                  記一筆
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingExpense(undefined);
+                      setExpenseModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1d1e22] dark:bg-amber-400 hover:bg-slate-800 dark:hover:bg-amber-300 text-white dark:text-slate-900 px-4 py-2.5 text-xs sm:text-sm font-bold shadow-sm transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4" />
+                    記一筆
+                  </button>
+                )}
               </div>
 
               {/* Search & Filter Row */}
@@ -871,18 +930,20 @@ export default function App() {
                                         <p className="text-[11px] text-slate-400">新台幣</p>
                                       )}
                                     </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setEditingExpense(exp);
-                                        setExpenseModalOpen(true);
-                                      }}
-                                      title="編輯此筆花費"
-                                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-amber-400 hover:text-amber-600 px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
-                                    >
-                                      <Pencil className="w-3.5 h-3.5" />
-                                      <span className="hidden sm:inline">編輯</span>
-                                    </button>
+                                    {canEdit && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingExpense(exp);
+                                          setExpenseModalOpen(true);
+                                        }}
+                                        title="編輯此筆花費"
+                                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-amber-400 hover:text-amber-600 px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                        <span className="hidden sm:inline">編輯</span>
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -904,6 +965,7 @@ export default function App() {
             <PoolTab
               trip={activeTrip}
               report={report}
+              canEdit={canEdit}
               onEnablePool={() =>
                 updateActiveTrip((t) => ({
                   ...t,
@@ -926,6 +988,7 @@ export default function App() {
             <SettlementTab
               trip={activeTrip}
               report={report}
+              canEdit={canEdit}
               onToggleTransferSettled={handleToggleTransferSettled}
               onImportTripJson={handleImportTripJson}
               onNotify={notify}
@@ -934,23 +997,26 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Floating Action Button */}
-      <button
-        type="button"
-        onClick={() => {
-          setEditingExpense(undefined);
-          setExpenseModalOpen(true);
-        }}
-        className="sm:hidden fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-full bg-[#1d1e22] dark:bg-amber-400 text-white dark:text-slate-900 px-5 py-3.5 text-sm font-bold shadow-xl active:scale-95 transition-transform cursor-pointer"
-      >
-        <Plus className="w-5 h-5" />
-        記一筆
-      </button>
+      {/* Mobile Floating Action Button (Editors only) */}
+      {canEdit && (
+        <button
+          type="button"
+          onClick={() => {
+            setEditingExpense(undefined);
+            setExpenseModalOpen(true);
+          }}
+          className="sm:hidden fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-full bg-[#1d1e22] dark:bg-amber-400 text-white dark:text-slate-900 px-5 py-3.5 text-sm font-bold shadow-xl active:scale-95 transition-transform cursor-pointer"
+        >
+          <Plus className="w-5 h-5" />
+          記一筆
+        </button>
+      )}
 
       {/* Modals */}
       {tripModalOpen && (
         <TripModal
           initialTrip={activeTrip}
+          readOnly={!canEdit}
           onClose={() => setTripModalOpen(false)}
           onSave={handleSaveTrip}
           onDelete={handleDeleteTrip}
@@ -961,8 +1027,11 @@ export default function App() {
       {shareModalOpen && (
         <ShareModal
           trip={activeTrip}
+          isOwner={isOwner}
+          canEdit={canEdit}
           onClose={() => setShareModalOpen(false)}
           onEnableShare={handleEnableCloudShare}
+          onChangeGuestPermission={handleChangeGuestPermission}
           onJoinCloudTrip={handleJoinCloudTrip}
           onNotify={notify}
         />

@@ -7,6 +7,7 @@ import { generateId, getTodayISO } from '../utils/storage';
 
 interface TripModalProps {
   initialTrip: Trip;
+  readOnly?: boolean;
   onClose: () => void;
   onSave: (trip: Trip, isCreate: boolean) => void;
   onDelete?: (tripId: string) => void;
@@ -15,6 +16,7 @@ interface TripModalProps {
 
 export function TripModal({
   initialTrip,
+  readOnly = false,
   onClose,
   onSave,
   onDelete,
@@ -151,6 +153,10 @@ export function TripModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnly) {
+      buildAndSave(true);
+      return;
+    }
     buildAndSave(false);
   };
 
@@ -182,6 +188,11 @@ export function TripModal({
         </div>
 
         <form onSubmit={handleSubmit} className="overflow-y-auto p-5 space-y-5">
+          {readOnly && (
+            <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300 font-semibold">
+              👁️ 目前旅程為「僅限檢視」模式，無法修改原帳本；您可以點「清空重填」再按「＋ 建立為新旅程」開自己的新帳本。
+            </div>
+          )}
           {/* Basic Info */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -399,7 +410,7 @@ export function TripModal({
 
           {/* Actions */}
           <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
-            {canDelete && onDelete ? (
+            {!readOnly && canDelete && onDelete ? (
               <button
                 type="button"
                 onClick={() => {
@@ -424,12 +435,14 @@ export function TripModal({
               >
                 ＋ 建立為新旅程
               </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 text-xs sm:text-sm font-bold shadow-sm cursor-pointer"
-              >
-                儲存變更
-              </button>
+              {!readOnly && (
+                <button
+                  type="submit"
+                  className="rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-5 py-2.5 text-xs sm:text-sm font-bold shadow-sm cursor-pointer"
+                >
+                  儲存變更
+                </button>
+              )}
             </div>
           </div>
         </form>
